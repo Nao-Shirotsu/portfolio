@@ -309,6 +309,34 @@ body {
   background: var(--fill);
 }
 
+/* 段階読み込み（main.js）：読み込み待ちの間は淡く光る帯を流し、
+   読み込めたらフェードインで表示する */
+.work__media[data-lazy]:not(.is-loaded) {
+  color: transparent; /* src 未設定の img に alt 文字が出ないように */
+  background-image: linear-gradient(
+    100deg,
+    transparent 30%,
+    rgba(255, 255, 255, 0.6) 50%,
+    transparent 70%
+  );
+  background-size: 250% 100%;
+  animation: media-shimmer 1.6s ease-in-out infinite;
+}
+
+.work__media.is-loaded {
+  animation: media-fade-in 0.45s ease-out;
+}
+
+@keyframes media-shimmer {
+  from { background-position: 100% 0; }
+  to   { background-position: -150% 0; }
+}
+
+@keyframes media-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
 /* 同じ塊内でメディアが続くとき、間に細い区切りを入れる */
 .work__media-group > * + * {
   border-top: 1px solid var(--hairline);

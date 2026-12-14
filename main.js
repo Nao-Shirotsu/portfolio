@@ -1,23 +1,45 @@
 /* =================================================================
-   作品グリッドの動画再生制御（このファイルの責務はこれだけ）
+   作品グリッドのメディア読み込み・動画再生制御
 
-   - 画面内に入った <video> を play()、画面外に出たら pause()
-     → 作品数が増えてもモバイルが破綻しないための必須処理
-   - prefers-reduced-motion: reduce のユーザーには自動再生せず
-     poster 画像のみを見せる
-   - IntersectionObserver / matchMedia 非対応環境では
-     HTML 側の autoplay 属性にそのまま委ねる（グレースフルデグレード）
+   1) 段階読み込み
+      - HTML 側の画像/動画は src を data-src に置いてあり、初期表示では
+        テキストだけが読み込まれる（build.py が生成）
+      - ページ表示後、メディアをページ上の順に少数ずつ読み込み、
+        読み込めたものから順にフェードインで表示する
+      - 画面内（付近）に来たメディアは待ち行列の先頭へ繰り上げる
+        → 下までスクロールした人が上の大きな動画を待たされない
+
+   2) 動画の再生制御
+      - 読み込み済みかつ画面内の <video> だけ play()、画面外では pause()
+      - prefers-reduced-motion: reduce のユーザーには自動再生しない
    ================================================================= */
 (function () {
   "use strict";
 
-  var videos = Array.prototype.slice.call(
-    document.querySelectorAll("video.work__media")
-  );
-  if (videos.length === 0) return;
+  var MAX_PARALLEL = 2;     // 同時に読み込む本数
+  var SLOT_TIMEOUT = 8000;  // 1件がこれ以上かかったら枠を次に譲る（読み込み自体は続く）
 
+  var items = Array.prototype.slice.call(
+    document.querySelectorAll(".work__media[data-lazy]")
+  );
+  if (items.length === 0) return;
+
+  var hasIO = "IntersectionObserver" in window;
   var reduceMotionMQ =
     window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  function reduceMotion() {
+    return !!(reduceMotionMQ && reduceMotionMQ.matches);
+  }
+
+  /* ---------------------------------------------------------------
+     動画の再生制御
+     --------------------------------------------------------------- */
+  var visible = hasIO ? new WeakSet() : null; // 画面内にある動画
+
+  function isVisible(video) {
+    return visible ? visible.has(video) : true; // IO 非対応なら常に再生
+  }
 
   /* 再生は失敗し得る（自動再生ポリシー等）ので必ず握りつぶす */
   function safePlay(video) {
@@ -25,68 +47,128 @@
     if (p && typeof p.catch === "function") p.catch(function () {});
   }
 
-  /* reduced-motion 時：自動再生を止め、poster を再表示する */
-  function freezeToPoster(video) {
-    video.removeAttribute("autoplay");
-    video.pause();
-    // load() でメディアを初期状態へ戻し、確実に poster を見せる
-    try { video.load(); } catch (e) {}
+  function updatePlayback(video) {
+    if (!video.classList.contains("is-loaded")) return;
+    if (!reduceMotion() && isVisible(video)) safePlay(video);
+    else video.pause();
   }
 
-  var observer = null;
+  var videos = items.filter(function (el) { return el.tagName === "VIDEO"; });
 
-  function startObserving() {
-    if (!("IntersectionObserver" in window)) return; // 非対応は autoplay 任せ
-
-    observer = new IntersectionObserver(
+  if (hasIO && videos.length) {
+    var playObserver = new IntersectionObserver(
       function (entries) {
         entries.forEach(function (entry) {
-          var video = entry.target;
-          if (entry.isIntersecting) {
-            safePlay(video);
-          } else {
-            video.pause();
-          }
+          if (entry.isIntersecting) visible.add(entry.target);
+          else visible.delete(entry.target);
+          updatePlayback(entry.target);
         });
       },
       { threshold: 0.1 }
     );
-
-    videos.forEach(function (video) {
-      video.pause(); // 初期状態は停止。可視判定で必要な分だけ再生
-      observer.observe(video);
-    });
+    videos.forEach(function (v) { playObserver.observe(v); });
   }
-
-  function stopObserving() {
-    if (!observer) return;
-    videos.forEach(function (video) {
-      observer.unobserve(video);
-    });
-    observer.disconnect();
-    observer = null;
-  }
-
-  /* 現在の設定に応じて挙動を切り替え（設定変更にも追従） */
-  function apply() {
-    var reduce = reduceMotionMQ && reduceMotionMQ.matches;
-    if (reduce) {
-      stopObserving();
-      videos.forEach(freezeToPoster);
-    } else {
-      startObserving();
-    }
-  }
-
-  apply();
 
   /* OS の「視差効果を減らす」設定が切り替わったら追従 */
   if (reduceMotionMQ) {
-    var onChange = function () { apply(); };
+    var onChange = function () { videos.forEach(updatePlayback); };
     if (reduceMotionMQ.addEventListener) {
       reduceMotionMQ.addEventListener("change", onChange);
     } else if (reduceMotionMQ.addListener) {
       reduceMotionMQ.addListener(onChange); // 旧Safari互換
     }
   }
+
+  /* ---------------------------------------------------------------
+     段階読み込み（待ち行列）
+     --------------------------------------------------------------- */
+  var queue = items.slice(); // ページ上の順
+  var active = 0;
+  var started = false;       // window の load 後に true
+
+  function markLoaded(el) {
+    el.classList.add("is-loaded");
+    if (el.tagName === "VIDEO") updatePlayback(el);
+  }
+
+  /* 実際の読み込みを開始し、完了（または失敗/タイムアウト）で done() を1回だけ呼ぶ */
+  function startLoading(el, done) {
+    var finished = false;
+    var timer = setTimeout(finish, SLOT_TIMEOUT);
+    function finish() {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      done();
+    }
+
+    if (el.tagName === "VIDEO") {
+      el.addEventListener("loadeddata", function () { markLoaded(el); finish(); }, { once: true });
+      el.addEventListener("error", finish, { once: true });
+      Array.prototype.forEach.call(el.querySelectorAll("source[data-src]"), function (s) {
+        s.src = s.getAttribute("data-src");
+        s.removeAttribute("data-src");
+        // <source> の読み込み失敗は video 側の error にならないため、ここで枠を解放
+        s.addEventListener("error", finish, { once: true });
+      });
+      el.preload = "auto";
+      el.load();
+    } else {
+      el.addEventListener("load", function () { markLoaded(el); finish(); }, { once: true });
+      el.addEventListener("error", function () { markLoaded(el); finish(); }, { once: true });
+      var picture = el.parentNode;
+      if (picture && picture.tagName === "PICTURE") {
+        Array.prototype.forEach.call(picture.querySelectorAll("source[data-srcset]"), function (s) {
+          s.srcset = s.getAttribute("data-srcset");
+          s.removeAttribute("data-srcset");
+        });
+      }
+      el.src = el.getAttribute("data-src");
+      el.removeAttribute("data-src");
+      if (el.complete && el.naturalWidth) { markLoaded(el); finish(); } // キャッシュ済み
+    }
+  }
+
+  function pump() {
+    if (!started) return;
+    while (active < MAX_PARALLEL && queue.length) {
+      var el = queue.shift();
+      active++;
+      startLoading(el, function () {
+        active--;
+        pump();
+      });
+    }
+  }
+
+  /* 画面内（付近）に来たメディアを待ち行列の先頭へ繰り上げる */
+  if (hasIO) {
+    var priorityObserver = new IntersectionObserver(
+      function (entries) {
+        var near = [];
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          priorityObserver.unobserve(entry.target);
+          var i = queue.indexOf(entry.target);
+          if (i > 0) {
+            queue.splice(i, 1);
+            near.push(entry.target);
+          }
+        });
+        // 画面内のもの同士はページ上の順を保ったまま先頭へ
+        if (near.length) queue = near.concat(queue);
+        pump();
+      },
+      { rootMargin: "300px 0px" }
+    );
+    items.forEach(function (el) { priorityObserver.observe(el); });
+  }
+
+  /* テキスト等の描画を優先し、ページの読み込みが済んでからメディアを流し始める */
+  function start() {
+    started = true;
+    pump();
+  }
+  if (document.readyState === "complete") start();
+  else window.addEventListener("load", start, { once: true });
 })();

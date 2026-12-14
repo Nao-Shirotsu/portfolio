@@ -146,16 +146,21 @@ def media_class(portrait: bool) -> str:
 
 
 def video_block(work: Path, rel: str, caption: str, portrait: bool = False) -> str:
-    """動画ブロック。poster は在れば付与。"""
+    """動画ブロック。poster は在れば付与。
+
+    初期表示を軽くするため src は data-src に置き、main.js が順番に読み込む。
+    autoplay を付けると data-src でもブラウザが即ダウンロードを始めるため付けない
+    （再生は main.js が画面内のものだけ行う）。
+    """
     poster = f' poster="{attr(rel)}/poster.jpg"' if (work / "poster.jpg").is_file() else ""
     sources = []
     if (work / "video.webm").is_file():
-        sources.append(f'                <source src="{attr(rel)}/video.webm" type="video/webm">')
-    sources.append(f'                <source src="{attr(rel)}/video.mp4"  type="video/mp4">')
+        sources.append(f'                <source data-src="{attr(rel)}/video.webm" type="video/webm">')
+    sources.append(f'                <source data-src="{attr(rel)}/video.mp4"  type="video/mp4">')
     return (
-        f'              <video class="{media_class(portrait)}"{poster}\n'
+        f'              <video class="{media_class(portrait)}" data-lazy{poster}\n'
         f'                     width="480" height="270"\n'
-        f'                     autoplay muted loop playsinline preload="metadata"\n'
+        f'                     muted loop playsinline preload="none"\n'
         f'                     disablepictureinpicture disableremoteplayback\n'
         f'                     controlslist="nodownload noplaybackrate noremoteplayback"\n'
         f'                     aria-label="{attr(caption)}（動画）">\n'
@@ -166,19 +171,22 @@ def video_block(work: Path, rel: str, caption: str, portrait: bool = False) -> s
 
 def image_block(work: Path, rel: str, caption: str, stem: str, label_suffix: str,
                 portrait: bool = False) -> str:
-    """画像ブロック。base は .jpg / .png（image_file が解決）。webp は在れば <source> として付与。"""
+    """画像ブロック。base は .jpg / .png（image_file が解決）。webp は在れば <source> として付与。
+
+    src / srcset は data-* に置き、main.js が順番に読み込む（初期表示を軽くするため）。
+    """
     img = image_file(work, stem)
     src = f"{rel}/{img.name}"  # 実在する拡張子（.jpg か .png）をそのまま使う
     webp = (
-        f'                <source srcset="{attr(rel)}/{stem}.webp" type="image/webp">\n'
+        f'                <source data-srcset="{attr(rel)}/{stem}.webp" type="image/webp">\n'
         if (work / f"{stem}.webp").is_file()
         else ""
     )
     return (
         f"              <picture>\n"
         f"{webp}"
-        f'                <img class="{media_class(portrait)}" src="{attr(src)}"\n'
-        f'                     width="480" height="270" loading="lazy" decoding="async"\n'
+        f'                <img class="{media_class(portrait)}" data-lazy data-src="{attr(src)}"\n'
+        f'                     width="480" height="270" decoding="async"\n'
         f'                     alt="{attr(caption)}（{label_suffix}）">\n'
         f"              </picture>"
     )

@@ -19,7 +19,7 @@
 /
 ├── index.html             # 単一ページ。<main> 内の作品一覧は build.py が生成する
 ├── style.css              # デザイン案2「白い展示室」。手書きCSS
-├── main.js                # IntersectionObserver による動画の再生/停止制御のみ
+├── main.js                # メディアの段階読み込み + 動画の再生/停止制御
 ├── build.py               # works/ → index.html の作品一覧を再生成するツール
 └── works/                 # ★唯一の正（source of truth）
     └── NN-<カテゴリ>/
@@ -132,6 +132,15 @@ image https://example.com/yudebu ストアページを見る
 - **メディアの表示順** = 動画 → 画像（`image-1`→`image-2`… のファイル名順）。
 - フォルダ名・パスに日本語はOK。半角スペースは使わない運用（`%20` を避けるため）。
 
+### 編集ツール（D&D で追加 → Push）
+
+`editor.bat` をダブルクリック（デスクトップの「ポートフォリオ編集」ショートカットでも可）すると、ブラウザで `http://127.0.0.1:8765/` が開く。
+カテゴリ・フォルダ名（slug）・キャプションを入力し、画像/動画をドロップ（並び順＝表示順、各メディアにリンク URL・見出し・縦指定）→「Push」。
+`works/` への書き出し（連番 `NNN-` は自動採番）→ `python build.py` → その作品と `index.html` だけを commit → `git push` までを行う。
+横画像が 16:9 でない場合は、アップロード時に黒帯でパディングして 16:9 にする（縦長指定の画像・動画はそのまま）。
+push だけ失敗した場合はコミット済みなので、もう一度「Push」で再試行できる。終了はコンソールウィンドウ（最小化で起動）を閉じる。
+対応は新規追加のみ（jpg / png / mp4。webp・poster は手動）。既存作品の編集は従来どおりファイルを直接編集する。
+
 ### よくある操作
 - **既存作品の差し替え**: フォルダ内の同名ファイルを上書き。ファイルだけなら再生成不要、キャプション変更時は `python build.py`。
 - **作品を追加**: `NN-<カテゴリ>/NNN-slug/` を作りメディアと `caption.txt` を置く → `python build.py`。
@@ -154,7 +163,10 @@ image https://example.com/yudebu ストアページを見る
 ## 動画ファイルの推奨仕様
 
 - コーデック: H.264 (mp4)。可能なら VP9 (webm) も併置。
-- 属性は生成HTML側で設定済み: `autoplay muted loop playsinline preload="metadata"`。
+- 属性は生成HTML側で設定済み: `muted loop playsinline preload="none"`（`autoplay` は付けない。付けると即ダウンロードが始まるため）。
+- 画像・動画の `src` は `data-src` に置かれ、初期表示ではテキストだけを読み込む。
+  ページ表示後に `main.js` がページ上の順に2件ずつ読み込み、読めたものからフェードイン表示する。
+  画面内（付近）のメディアは優先して読み込む。
 - 画面内に入った動画のみ `main.js` が再生し、画面外では停止する。
 - `prefers-reduced-motion: reduce` のユーザーには自動再生せず `poster` 画像を表示する。
 
