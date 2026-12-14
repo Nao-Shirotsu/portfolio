@@ -1,0 +1,4 @@
+ポチポチゲーム ドデカコスモ建設
+
+order image-1 image-2 video
+image-1 https://vrchat.com/home/launch?worldId=wrld_1230e895-12b2-4aea-a143-9dad873dac00 ワールドURL
