@@ -93,12 +93,15 @@ def create_work(data):
                 raise ValueError(f"URL が不正です: {url}")
             title = " ".join(m.get("title", "").split())
             meta.append(f"{key} {url} {title}".rstrip())
-    vertical = [m["file"].rsplit(".", 1)[0] for m in media if m.get("vertical")]
+    vertical = [m["file"].rsplit(".", 1)[0] for m in media if m.get("shape") == "vertical"]
+    square = [m["file"].rsplit(".", 1)[0] for m in media if m.get("shape") == "square"]
     head = []
     if len(keys) > 1:
         head.append("order " + " ".join(keys))
     if vertical:
         head.append("vertical " + " ".join(vertical))
+    if square:
+        head.append("square " + " ".join(square))
     meta = head + meta
 
     text = "\n".join(caption) + ("\n\n" + "\n".join(meta) if meta else "") + "\n"
@@ -245,7 +248,7 @@ PAGE = r"""<!doctype html>
 
 <script>
 const $ = (id) => document.getElementById(id);
-let items = [];        // {file, url, title, vertical, preview}
+let items = [];        // {file, url, title, shape, preview}  shape: "" (16:9) | "square" | "vertical"
 let pendingDir = null; // コミット済みで push だけ失敗した作品（再 Push 用）
 
 fetch("/api/categories").then(r => r.json()).then(cats => {
@@ -268,7 +271,7 @@ function add(files) {
   for (const file of files) {
     if (!/\.(jpe?g|png|mp4)$/i.test(file.name)) { log(`対応していない形式です: ${file.name}`, true); continue; }
     if (isVideo(file) && items.some(it => isVideo(it.file))) { log("動画は1作品につき1本までです", true); continue; }
-    items.push({ file, url: "", title: "", vertical: false, preview: URL.createObjectURL(file) });
+    items.push({ file, url: "", title: "", shape: "", preview: URL.createObjectURL(file) });
   }
   render();
 }
@@ -285,7 +288,11 @@ function render() {
         <div class="name">${it.file.name} → <b>${ns[i]}</b></div>
         <input type="text" data-k="url" placeholder="リンク URL（任意）">
         <input type="text" data-k="title" placeholder="リンクの見出し（任意。省略時「作品リリースページ」）">
-        <label style="display:inline;margin:0;font-weight:normal"><input type="checkbox" data-k="vertical"> 縦長メディア</label>
+        <select data-k="shape" style="width:auto;padding:4px;font-size:13px">
+          <option value="">横長（16:9）</option>
+          <option value="square">正方形（1:1）</option>
+          <option value="vertical">縦長（8:9）</option>
+        </select>
       </div>
       <div class="btns">
         <button data-a="up" title="上へ">↑</button>
@@ -294,8 +301,8 @@ function render() {
       </div>`;
     el.querySelector('[data-k=url]').value = it.url;
     el.querySelector('[data-k=title]').value = it.title;
-    el.querySelector('[data-k=vertical]').checked = it.vertical;
-    el.oninput = (e) => { const k = e.target.dataset.k; if (k) it[k] = e.target.type === "checkbox" ? e.target.checked : e.target.value; };
+    el.querySelector('[data-k=shape]').value = it.shape;
+    el.oninput = (e) => { const k = e.target.dataset.k; if (k) it[k] = e.target.value; };
     el.onclick = (e) => {
       const a = e.target.dataset.a;
       if (a === "up" && i > 0) [items[i - 1], items[i]] = [items[i], items[i - 1]];
@@ -355,12 +362,12 @@ $("push").onclick = async () => {
   try {
     if (!dir) {
       const ns = names();
-      const media = items.map((it, i) => ({ file: ns[i], url: it.url, title: it.title, vertical: it.vertical }));
+      const media = items.map((it, i) => ({ file: ns[i], url: it.url, title: it.title, shape: it.shape }));
       dir = (await post("/api/create", { category: $("cat").value, slug: $("slug").value, caption: $("caption").value, media })).dir;
       try {
         for (let i = 0; i < items.length; i++) {
           const it = items[i];
-          const body = isVideo(it.file) || it.vertical ? it.file : await pad16x9(it.file, ns[i]);
+          const body = isVideo(it.file) || it.shape ? it.file : await pad16x9(it.file, ns[i]);
           log(`アップロード中: ${ns[i]}`);
           await post(`/api/upload?dir=${encodeURIComponent(dir)}&name=${ns[i]}`, body, true);
         }

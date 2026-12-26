@@ -68,27 +68,30 @@ def image_file(work: Path, stem: str):
 
 
 def caption_meta(work: Path):
-    """caption.txt を読み (caption_lines, links, portrait, order) を返す。
+    """caption.txt を読み (caption_lines, links, shapes, order) を返す。
 
     空行を境にキャプションとメタ情報を分ける:
       空行より前 = キャプション（複数行可。各行が改行表示される）
-      空行より後 = メタ行（リンク / 縦メディア指定 / 表示順指定）
+      空行より後 = メタ行（リンク / 縦メディア指定 / 正方形指定 / 表示順指定）
           リンク:   「<メディア名> <URL> [見出し]」
               <メディア名> はファイル名の stem（video / image / image-1 / image-2 …）
               <URL>       そのメディアのリンク先
               [見出し]     任意。省略時は「作品リリースページ」
           縦メディア: 「vertical <メディア名> [<メディア名> …]」
               並べた縦画像/縦動画を縦長スロット（横画像2枚分の高さ）で表示する
+          正方形:    「square <メディア名> [<メディア名> …]」
+              並べた画像/動画を、横幅はそのまま高さを正方形まで伸ばしたスロットで表示する
           表示順:    「order <メディア名> [<メディア名> …]」
               書いた順にメディアを並べる。書かれていないメディアは既定順で後ろに付く
     空行が無ければ全体がキャプション（メタ無し）。
 
-    links は {メディア名: (url, 見出し)} の dict、portrait は縦メディア名の set、
+    links は {メディア名: (url, 見出し)} の dict、
+    shapes は {メディア名: "portrait" | "square"} の dict（無指定は 16:9）、
     order はメディア名の並び（list）。
     """
     path = work / "caption.txt"
     if not path.is_file():
-        return [], {}, set(), []
+        return [], {}, {}, []
     raw = [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines()]
 
     # 最初の空行で前（キャプション）と後（メタ）に分割
@@ -101,13 +104,17 @@ def caption_meta(work: Path):
         meta = []
 
     links = {}
-    portrait = set()
+    shapes = {}
     order = []
     for line in meta:
         tokens = line.split()
         # 縦メディア指定: 「vertical key key …」
         if tokens and tokens[0] == "vertical":
-            portrait.update(tokens[1:])
+            shapes.update(dict.fromkeys(tokens[1:], "portrait"))
+            continue
+        # 正方形指定: 「square key key …」
+        if tokens and tokens[0] == "square":
+            shapes.update(dict.fromkeys(tokens[1:], "square"))
             continue
         # 表示順指定: 「order key key …」
         if tokens and tokens[0] == "order":
@@ -115,13 +122,13 @@ def caption_meta(work: Path):
             continue
         # リンク行: 「key url [見出し]」
         if len(tokens) < 2:
-            print(f"  ! caption.txt のメタ行を無視（「メディア名 URL [見出し]」/「vertical …」/「order …」）: {line!r}",
+            print(f"  ! caption.txt のメタ行を無視（「メディア名 URL [見出し]」/「vertical …」/「square …」/「order …」）: {line!r}",
                   file=sys.stderr)
             continue
         key, url = tokens[0], tokens[1]
         title = " ".join(tokens[2:]) if len(tokens) >= 3 else DEFAULT_LINK_TITLE
         links[key] = (url, title)
-    return caption_lines, links, portrait, order
+    return caption_lines, links, shapes, order
 
 
 def numbered_dirs(parent: Path):
@@ -140,12 +147,12 @@ def text(value: str) -> str:
     return html.escape(value, quote=False)
 
 
-def media_class(portrait: bool) -> str:
-    """メディア要素の class。縦メディアは縦長スロット用の修飾子を足す。"""
-    return "work__media work__media--portrait" if portrait else "work__media"
+def media_class(shape: str) -> str:
+    """メディア要素の class。shape（portrait / square）があればスロット形状の修飾子を足す。"""
+    return f"work__media work__media--{shape}" if shape else "work__media"
 
 
-def video_block(work: Path, rel: str, caption: str, portrait: bool = False) -> str:
+def video_block(work: Path, rel: str, caption: str, shape: str = "") -> str:
     """動画ブロック。poster は在れば付与。
 
     初期表示を軽くするため src は data-src に置き、main.js が順番に読み込む。
@@ -158,7 +165,7 @@ def video_block(work: Path, rel: str, caption: str, portrait: bool = False) -> s
         sources.append(f'                <source data-src="{attr(rel)}/video.webm" type="video/webm">')
     sources.append(f'                <source data-src="{attr(rel)}/video.mp4"  type="video/mp4">')
     return (
-        f'              <video class="{media_class(portrait)}" data-lazy{poster}\n'
+        f'              <video class="{media_class(shape)}" data-lazy{poster}\n'
         f'                     width="480" height="270"\n'
         f'                     muted loop playsinline preload="none"\n'
         f'                     disablepictureinpicture disableremoteplayback\n'
@@ -170,7 +177,7 @@ def video_block(work: Path, rel: str, caption: str, portrait: bool = False) -> s
 
 
 def image_block(work: Path, rel: str, caption: str, stem: str, label_suffix: str,
-                portrait: bool = False) -> str:
+                shape: str = "") -> str:
     """画像ブロック。base は .jpg / .png（image_file が解決）。webp は在れば <source> として付与。
 
     src / srcset は data-* に置き、main.js が順番に読み込む（初期表示を軽くするため）。
@@ -185,7 +192,7 @@ def image_block(work: Path, rel: str, caption: str, stem: str, label_suffix: str
     return (
         f"              <picture>\n"
         f"{webp}"
-        f'                <img class="{media_class(portrait)}" data-lazy data-src="{attr(src)}"\n'
+        f'                <img class="{media_class(shape)}" data-lazy data-src="{attr(src)}"\n'
         f'                     width="480" height="270" decoding="async"\n'
         f'                     alt="{attr(caption)}（{label_suffix}）">\n'
         f"              </picture>"
@@ -211,13 +218,13 @@ def link_wrap(block: str, link, caption: str, label_suffix: str) -> str:
     )
 
 
-def media_blocks(work: Path, rel: str, caption: str, links: dict, portrait: set,
+def media_blocks(work: Path, rel: str, caption: str, links: dict, shapes: dict,
                  order: list) -> list:
     """作品フォルダ内の在るファイルからメディアブロックを組み立てて並べる。
 
     既定順は 動画 → 画像（連番順）。order で並びを上書きできる。
     links に該当キーがあるメディアだけ <a>+オーバーレイで包む（無いものは素のまま）。
-    portrait に該当キーがあるメディアは縦長スロットで表示する。
+    shapes に該当キーがあるメディアは縦長／正方形スロットで表示する。
     """
     built = []  # [(key, html), …] を既定順で貯める
     used = set()
@@ -230,12 +237,12 @@ def media_blocks(work: Path, rel: str, caption: str, links: dict, portrait: set,
             built.append((key, block))
 
     if (work / "video.mp4").is_file():
-        add(video_block(work, rel, caption, "video" in portrait), "video", "動画")
+        add(video_block(work, rel, caption, shapes.get("video", "")), "video", "動画")
 
     # 画像: image（1枚）か image-1/image1, image-2/image2…（複数）。
     # 連番はハイフン有無どちらの命名でもよい。拡張子は .jpg / .png のどちらでも可。
     if image_file(work, "image"):
-        add(image_block(work, rel, caption, "image", "画像", "image" in portrait), "image", "画像")
+        add(image_block(work, rel, caption, "image", "画像", shapes.get("image", "")), "image", "画像")
     else:
         # 連番 stem を集める。同じ番号で複数（.jpg/.png や ハイフン有無）在れば先勝ち。
         numbered = {}
@@ -246,10 +253,10 @@ def media_blocks(work: Path, rel: str, caption: str, links: dict, portrait: set,
                     numbered.setdefault(int(m.group(1)), p.stem)
         for n in sorted(numbered):
             stem = numbered[n]
-            add(image_block(work, rel, caption, stem, f"画像{n}", stem in portrait),
+            add(image_block(work, rel, caption, stem, f"画像{n}", shapes.get(stem, "")),
                 stem, f"画像{n}")
 
-    for key in set(links) | set(portrait) | set(order):
+    for key in set(links) | set(shapes) | set(order):
         if key not in used:
             print(f"  ! caption.txt のキー '{key}' に対応するメディアが無い: {rel}",
                   file=sys.stderr)
@@ -272,11 +279,11 @@ def media_blocks(work: Path, rel: str, caption: str, links: dict, portrait: set,
 
 
 def work_html(work: Path, category_dir: str) -> str:
-    caption_lines, links, portrait, order = caption_meta(work)
+    caption_lines, links, shapes, order = caption_meta(work)
     caption_attr = " ".join(caption_lines)  # alt/aria-label 用の1行表現
     caption_html = "<br>".join(text(ln) for ln in caption_lines)  # 改行表示
     rel = f"works/{category_dir}/{work.name}"
-    blocks = media_blocks(work, rel, caption_attr, links, portrait, order)
+    blocks = media_blocks(work, rel, caption_attr, links, shapes, order)
     if not blocks:
         print(f"  ! メディアが無い作品をスキップ: {rel}", file=sys.stderr)
         return ""

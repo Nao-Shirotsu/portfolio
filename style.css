@@ -309,6 +309,14 @@ body {
   background: var(--fill);
 }
 
+/* 正方形メディア。横幅は他と同じまま、高さを正方形まで伸ばす。
+   正方形でない素材は全体を収めて（contain）、余白をフィルする。 */
+.work__media--square {
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+  background: var(--fill);
+}
+
 /* 段階読み込み（main.js）：読み込み待ちの間は淡く光る帯を流し、
    読み込めたらフェードインで表示する */
 .work__media[data-lazy]:not(.is-loaded) {
