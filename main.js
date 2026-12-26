@@ -4,10 +4,10 @@
    1) 段階読み込み
       - HTML 側の画像/動画は src を data-src に置いてあり、初期表示では
         テキストだけが読み込まれる（build.py が生成）
-      - ページ表示後、メディアをページ上の順に少数ずつ読み込み、
-        読み込めたものから順にフェードインで表示する
-      - 画面内（付近）に来たメディアは待ち行列の先頭へ繰り上げる
-        → 下までスクロールした人が上の大きな動画を待たされない
+      - ページ表示後、「すべての画像 → すべての動画」の順に、それぞれ
+        ページの上から少数ずつ読み込み、読み込めたものからフェードインで表示する
+      - スクロールして画面内（付近）に来たメディアは、画像同士・動画同士の中で
+        先頭へ繰り上げる（動画が画像より先になることはない）
 
    2) 動画の再生制御
       - 読み込み済みかつ画面内の <video> だけ play()、画面外では pause()
@@ -82,8 +82,15 @@
   /* ---------------------------------------------------------------
      段階読み込み（待ち行列）
      --------------------------------------------------------------- */
-  var queue = items.slice(); // ページ上の順
+  /* 画像を先、動画を後にする（それぞれの中の並びは保つ） */
+  function imagesFirst(list) {
+    var isVideo = function (el) { return el.tagName === "VIDEO"; };
+    return list.filter(function (el) { return !isVideo(el); }).concat(list.filter(isVideo));
+  }
+
+  var queue = imagesFirst(items); // 全画像 → 全動画（それぞれページ上の順）
   var active = 0;
+  var activeImages = 0;      // 読み込み中の画像の数
   var started = false;       // window の load 後に true
 
   function markLoaded(el) {
@@ -129,19 +136,28 @@
     }
   }
 
+  function load(el) {
+    var image = el.tagName === "VIDEO" ? 0 : 1;
+    active++;
+    activeImages += image;
+    startLoading(el, function () {
+      active--;
+      activeImages -= image;
+      pump();
+    });
+  }
+
   function pump() {
     if (!started) return;
     while (active < MAX_PARALLEL && queue.length) {
-      var el = queue.shift();
-      active++;
-      startLoading(el, function () {
-        active--;
-        pump();
-      });
+      // 動画は、読み込み中の画像がすべて終わってから始める
+      if (queue[0].tagName === "VIDEO" && activeImages > 0) return;
+      load(queue.shift());
     }
   }
 
-  /* 画面内（付近）に来たメディアを待ち行列の先頭へ繰り上げる */
+  /* 画面内（付近）に来たメディアを画像・動画それぞれの中で先頭へ繰り上げる。
+     スクロールするまでは働かせず、ページの上からの順を崩さない */
   if (hasIO) {
     var priorityObserver = new IntersectionObserver(
       function (entries) {
@@ -150,18 +166,20 @@
           if (!entry.isIntersecting) return;
           priorityObserver.unobserve(entry.target);
           var i = queue.indexOf(entry.target);
-          if (i > 0) {
+          if (i !== -1) {
             queue.splice(i, 1);
             near.push(entry.target);
           }
         });
-        // 画面内のもの同士はページ上の順を保ったまま先頭へ
-        if (near.length) queue = near.concat(queue);
+        // 画面内のもの同士はページ上の順を保ったまま、画像・動画それぞれの先頭へ
+        if (near.length) queue = imagesFirst(near.concat(queue));
         pump();
       },
       { rootMargin: "300px 0px" }
     );
-    items.forEach(function (el) { priorityObserver.observe(el); });
+    window.addEventListener("scroll", function () {
+      queue.forEach(function (el) { priorityObserver.observe(el); });
+    }, { once: true, passive: true });
   }
 
   /* テキスト等の描画を優先し、ページの読み込みが済んでからメディアを流し始める */
